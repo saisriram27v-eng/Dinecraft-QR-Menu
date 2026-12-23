@@ -1,0 +1,1 @@
+{"buildCommand":"node env.js","outputDirectory":".","rewrites":[{"source":"/(r|w)/(.*)","destination":"/index.html"}]}
