@@ -17,7 +17,7 @@ const MENU = parseMenu();
 
 const configured = window.SUPABASE_URL && window.SUPABASE_ANON_KEY && window.supabase;
 let client = null;
-const state = { view: 'customer', customer: null, profile: null, cart: {}, tableId: null, restaurant: null, menu: MENU, orders: [], realtime: null };
+const state = { view: 'customer', customer: null, profile: null, cart: {}, tableId: null, restaurant: null, menu: MENU, orders: [], realtime: null, staffRealtime: null };
 
 function setupClient() {
   if (!configured) return null;
@@ -156,12 +156,25 @@ async function startCustomer() {
 }
 
 async function staffLogin(role) {
-  const email = $(`${role}Email`).value.trim();
-  const password = $(`${role}Password`).value;
+  const usernameInput = $(`${role}Username`);
+  const passwordInput = $(`${role}Password`);
+  const username = usernameInput?.value.trim().toLowerCase() || '';
+  const password = passwordInput?.value || '';
+  if (!username || !password) return alert('Enter your username and password.');
+  const { data: resolvedEmail, error: resolveError } = await client.rpc('resolve_staff_username', { p_username: username, p_role: role });
+  console.info('[Dine Craft staff login]', { username, resolvedEmail: typeof resolvedEmail === 'string' ? resolvedEmail : null, role, resolverErrorCode: resolveError?.code || null, resolverErrorMessage: resolveError?.message || null });
+  if (resolveError) return alert(`Username lookup failed: ${resolveError.message}`);
+  if (!resolvedEmail) return alert('Username is not mapped for this login.');
+  const email = String(resolvedEmail).trim();
+  if (!email) return alert('Username lookup returned an empty account.');
   const { data, error } = await client.auth.signInWithPassword({ email, password });
-  if (error) return alert(error.message);
-  const { data: profile } = await client.from('profiles').select('role,name').eq('id', data.user.id).single();
-  if (!profile || profile.role !== role) {
+  console.info('[Dine Craft staff auth]', { username, resolvedEmail: email, role, authErrorCode: error?.code || null, authErrorMessage: error?.message || null });
+  if (error) return alert(`Authentication failed: ${error.message}`);
+  if (!data?.user) return alert('Authentication succeeded without a user session. Please try again.');
+  const { data: profile, error: profileError } = await client.from('profiles').select('role,name').eq('id', data.user.id).maybeSingle();
+  if (profileError) return alert(`Profile/RLS lookup failed: ${profileError.message}`);
+  if (!profile) return alert('No profile is available for this account.');
+  if (profile.role !== role) {
     await client.auth.signOut();
     return alert(`This account is not authorized as ${role}.`);
   }
@@ -172,7 +185,7 @@ async function staffLogin(role) {
 function staffLoginView(role) {
   const title = role === 'admin' ? 'Admin' : 'Waiter';
   render(`<main><h1>${title} login</h1><div class="box">
-    <p><input id="${role}Email" type="email" placeholder="Email" autocomplete="username"></p>
+    <p><input id="${role}Username" placeholder="Username" autocapitalize="none" autocomplete="username"></p>
     <p><input id="${role}Password" type="password" placeholder="Password" autocomplete="current-password"></p>
     <button class="p" onclick="staffLogin('${role}')">Log in</button></div></main>`);
 }
@@ -184,6 +197,7 @@ async function renderWaiter() {
     <div class="box"><b>Table ${esc(o.table_id)}</b> — ${esc(o.status)}<br>
       ${(o.order_items || []).map(i => `${i.quantity} × ${esc(i.name)}`).join('<br>')}
     </div>`).join('') || '<p>No assigned orders.</p>'}</main>`);
+  subscribeStaff('waiter');
 }
 
 async function renderAdmin() {
@@ -192,9 +206,18 @@ async function renderAdmin() {
     <div class="tabs"><button class="on">Orders</button></div>
     ${(orders || []).map(o => `<div class="box"><b>Table ${esc(o.table_id)}</b> — ${esc(o.status)}<br>${(o.order_items || []).map(i => `${i.quantity} × ${esc(i.name)}`).join('<br>')}</div>`).join('') || '<p>No orders.</p>'}
     <p>Use the Supabase project dashboard to manage restaurant settings, menu, tables, waiters and reports.</p></main>`);
+  subscribeStaff('admin');
 }
 
 async function staffLogout() { await client.auth.signOut(); location.reload(); }
+
+function subscribeStaff(role) {
+  if (state.staffRealtime) client.removeChannel(state.staffRealtime);
+  state.staffRealtime = client.channel(`dine-craft-${role}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => role === 'admin' ? renderAdmin() : renderWaiter())
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'order_items' }, () => role === 'admin' ? renderAdmin() : renderWaiter())
+    .subscribe();
+}
 
 async function initialize() {
   setupClient();
