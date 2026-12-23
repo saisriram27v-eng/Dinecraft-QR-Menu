@@ -1,22 +1,46 @@
-# Dine Craft demo
-Plain HTML, CSS and JavaScript. No install or build step. Internet is needed for fonts, QR and PDF libraries.
+# Dine Craft
 
-## Run
-Unzip and open index.html, or run `npx serve .`
+This is a static Dine Craft frontend. It requires a **dedicated Dine Craft Supabase project**; it must not be configured with a School ERP project.
 
-## Deploy to Vercel
-Upload the folder to a GitHub repo, import it in Vercel, framework "Other" (vercel.json sets the build command). Then set Admin > Settings > Deployed site URL.
+## Supabase setup
+1. Create a new Supabase project for Dine Craft.
+2. Enable Email/Password auth and enable Anonymous sign-ins in Authentication > Providers.
+3. Run `supabase/dine-craft.sql` in the SQL editor.
+4. In Supabase, create waiters and admins through Authentication. After creating each user, set `profiles.role` to `waiter` or `admin` (the trigger initially creates customers). Give staff unique email addresses and strong passwords.
+5. Add restaurant tables and seed menu items (or use the existing static menu fallback). The SQL creates the `dine-craft` restaurant.
+6. Set public Site URL and redirect URLs appropriately.
 
-## Current limits
-Data lives in this browser's LocalStorage. Orders from a customer's phone do NOT reach your laptop; that needs a backend (e.g. Supabase). Demo the full flow on one device with two tabs.
-Staff confirm payments by hand. There is no login, so anyone can open the staff screens. Sessions and assignment work within one browser only.
+## Frontend configuration
+Set `window.SUPABASE_URL` and `window.SUPABASE_ANON_KEY` in `env.js`, or set `SUPABASE_URL` and `SUPABASE_ANON_KEY` Vercel environment variables. `SUPABASE_ANON_KEY` is public by design; never put the service-role key in frontend code or environment variables exposed to builds.
 
-## Check before showing
-Menu transcribed from a Hotel Tulips Grand takeaway menu that looks about 5 years old. Where one price is printed for a group, it is applied to every item in that group. Verify all prices. Tax defaults to 5%. Phone numbers on the menu were cut off and are not included.
+For Vercel:
+1. Import this folder separately (do not use/import the School ERP project).
+2. Set framework/preset to Other and both public environment variables.
+3. Deploy. `node env.js` generates the browser configuration.
+4. Configure clean routes as shown in `vercel.json`.
 
-## Logins (sample only, checked in the browser, not secure)
-Admin: admin / admin123. Waiters: rahul / rahul123, ravi / ravi123, kiran / kiran123.
+Routes:
+- `/r/dine-craft/table/:tableId`
+- `/staff/waiter/login`
+- `/staff/admin/login`
 
-## QR codes
-Deploy first. QR codes use, in order: Settings > Deployed site URL, the PUBLIC_URL environment variable in Vercel, then the site's own https address. Use the production domain (preview deployments may require a Vercel login). Print only after scanning each code with a phone.
-Each phone keeps its own data: a phone order does not appear on another device, and waiters logged in elsewhere cannot be assigned to it.
+## Security model
+Frontend route checks are not security boundaries. Supabase Row Level Security (RLS) policies enforce the role model:
+- customers can insert/read their own orders and order items only;
+- waiters can read/update only assigned orders;
+- admins can manage application data and all orders;
+- staff routes require Supabase-authenticated accounts and profile roles.
+
+Staff passwords and all secrets are stored in Supabase, not in this repository. Customer mobile/name data is protected and should not be logged or embedded in URLs.
+
+## Local run
+Configure `env.js`, serve the folder with any static server (for example `npx serve .`), and use a server that rewrites SPA routes to `index.html`.
+
+## Verification
+Test on separate browsers/devices:
+1. customer QR opens only customer UI and asks name/mobile;
+2. customer cannot open staff routes or see staff/admin data;
+3. waiter login sees only assigned orders;
+4. admin login sees administrative data;
+5. placing an order appears in realtime on other authorized devices;
+6. direct URL/role checks and RLS policies with Supabase access logs.
